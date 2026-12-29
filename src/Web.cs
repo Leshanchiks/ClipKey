@@ -127,7 +127,7 @@ public partial class Clip {
  int version=peekVersion;
  using(var p=new Process()){
  try{
- p.StartInfo=new ProcessStartInfo(Path.Combine(root,"ffmpeg.exe"),"-nostdin -loglevel error -filter_complex_threads 1 -filter_complex gfxcapture=hwnd="+h.ToInt64()+":width=-2:height=-2:max_framerate=4:resize_mode=scale_aspect,hwdownload,format=bgra,scale=700:250:force_original_aspect_ratio=decrease -an -threads 1 -fps_mode passthrough -c:v mjpeg -q:v 4 -flush_packets 1 -f image2pipe pipe:1"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+ p.StartInfo=new ProcessStartInfo(Path.Combine(root,"ffmpeg.exe"),"-nostdin -loglevel error -filter_complex_threads 1 -filter_complex gfxcapture=hwnd="+h.ToInt64()+":capture_cursor=1:width=-2:height=-2:max_framerate=4:resize_mode=scale_aspect,hwdownload,format=bgra,scale=700:250:force_original_aspect_ratio=decrease -an -threads 1 -fps_mode passthrough -c:v mjpeg -q:v 4 -flush_packets 1 -f image2pipe pipe:1"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
  p.Start();peekProcess=p;p.BeginErrorReadLine();
  await Task.Run(delegate{
  using(var input=new BufferedStream(p.StandardOutput.BaseStream,65536))
@@ -246,7 +246,7 @@ public partial class Clip {
  if(video!=null)return;
  var v=(Dictionary<string,object>)msg["values"];
  var newOpt=new Dictionary<string,string>(opt);
- foreach(string flag in "window auto hud stamp inputs noise tracks meters compress".Split(' '))newOpt[flag]=Convert.ToBoolean(v[flag])?"1":"0";
+ foreach(string flag in "window auto hud pointer stamp inputs noise tracks meters compress".Split(' '))newOpt[flag]=Convert.ToBoolean(v[flag])?"1":"0";
  foreach(string name in "systemGain micGain split limit source".Split(' ')){
  int value=Convert.ToInt32(v[name]);
  if(value<0||value>(name=="source"?2:name=="limit"?4096:200)||(name=="limit"&&value==0))throw new Exception("Проверь параметры");

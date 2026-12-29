@@ -83,7 +83,10 @@ partial class Clip {
  void AutoCheck(){
  if(selecting||editing||finishing||changing)return;
  if(video!=null){
- if((automatic||On("window"))&&!TargetAlive())Finish();
+ if((automatic||On("window"))&&!TargetAlive()){
+ if(paused){if(!RestoreWindow())Finish();}
+ else Reconnect();
+ }
  return;
  }
  if(!On("auto")||!registered)return;
@@ -165,7 +168,33 @@ partial class Clip {
  protected override CreateParams CreateParams{get{var c=base.CreateParams;c.ExStyle|=0x08000000|0x80|0x20;return c;}}
  protected override void OnPaint(PaintEventArgs e){TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
  }
+ [StructLayout(LayoutKind.Sequential)]
+ struct PointerInfo {public int size,flags;public IntPtr handle;public Point position;}
+ [DllImport("user32.dll")] static extern bool GetCursorInfo(ref PointerInfo info);
+ class PointerOverlay:Overlay{
+ readonly Timer tick=new Timer{Interval=16};
+ public PointerOverlay(){
+ StartPosition=FormStartPosition.Manual;
+ Size=Cursors.Arrow.Size;
+ BackColor=TransparencyKey=Color.Magenta;
+ tick.Tick+=delegate{UpdatePointer();};
+ tick.Start();
+ }
+ void UpdatePointer(){
+ var p=new PointerInfo{size=Marshal.SizeOf(typeof(PointerInfo))};
+ // Не меняем системный счётчик ShowCursor и не рисуем поверх видимого курсора.
+ if(!GetCursorInfo(ref p)||p.flags!=0){if(Visible)Hide();return;}
+ Point next=p.position;
+ next.Offset(-Cursors.Arrow.HotSpot.X,-Cursors.Arrow.HotSpot.Y);
+ if(Location!=next)Location=next;
+ if(!Visible)Show();
+ }
+ protected override void OnPaint(PaintEventArgs e){Cursors.Arrow.Draw(e.Graphics,ClientRectangle);}
+ protected override void Dispose(bool disposing){if(disposing)tick.Dispose();base.Dispose(disposing);}
+ }
+ PointerOverlay pointer;
  void StartHud(){
+ if(On("pointer"))pointer=new PointerOverlay();
  if(On("mini")){
  mini=new MiniBar(this);
  var work=(On("window")?Screen.FromHandle(targetWindow):Screens()[screen.SelectedIndex]).WorkingArea;
@@ -173,7 +202,7 @@ partial class Clip {
  if(SetWindowDisplayAffinity(mini.Handle,0x11))mini.Show();else{mini.Dispose();mini=null;Note("Не удалось скрыть панель от захвата");}
  return;}
  if(!On("hud"))return;
- var target=On("window")?Screen.FromHandle(targetWindow):Screen.AllScreens[Math.Min(screen.SelectedIndex,Screen.AllScreens.Length-1)];
+ var target=On("window")?Screen.FromHandle(targetWindow):Screens()[Math.Min(screen.SelectedIndex,Screens().Length-1)];
  hud=new Overlay{Font=new Font("Segoe UI Semibold",11),Location=new Point(target.Bounds.Right-150,target.Bounds.Top+22),Text="●  00:00:00"};
  if(!SetWindowDisplayAffinity(hud.Handle,0x11)){hud.Dispose();hud=null;return;}
  hud.Show();
@@ -195,14 +224,115 @@ partial class Clip {
  if(text==overlayText)return;
  try{File.WriteAllText(prefix+".txt.new",text,new System.Text.UTF8Encoding(false));File.Replace(prefix+".txt.new",prefix+".txt",null);overlayText=text;}catch(IOException){}
  }
+ [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point point,uint flags);
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rectangle rect);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int size);
+ string monitorDevice,windowClass,sourceFilter;
+ Size frameSize;
+ int retries;
+ static string ClassOf(IntPtr h){
+ var name=new System.Text.StringBuilder(256);
+ GetClassName(h,name,name.Capacity);
+ return name.ToString();
+ }
+
+ // Некоторые игры пересоздают HWND при смене режима. Не переключаемся на другое приложение.
+ bool RestoreWindow(){
+ if(TargetAlive()&&IsWindowVisible(targetWindow))return true;
+ var candidates=new List<IntPtr>();
+ EnumWindows(delegate(IntPtr h,IntPtr data){
+ int pid;
+ if(IsWindowVisible(h)&&GetWindowThreadProcessId(h,out pid)!=0&&pid==gamePid&&
+    ClassOf(h)==windowClass&&(GetWindowLong(h,-20)&0x80)==0)candidates.Add(h);
+ return true;
+ },IntPtr.Zero);
+ if(candidates.Count!=1)return false;
+ targetWindow=candidates[0];
+ if(chosen!=null)chosen.handle=targetWindow.ToInt64();
+ return true;
+ }
+
+ string VideoFilter(int fps,bool first){
+ string target;
+ if(On("window")){
+ if(first){
+ Rectangle client;
+ if(IsIconic(targetWindow)||!GetClientRect(targetWindow,out client)||client.Width<2||client.Height<2)
+ throw new Exception("Разверни окно перед началом записи.");
+ windowClass=ClassOf(targetWindow);
+ frameSize=new Size(client.Width&~1,client.Height&~1);
+ }
+ target="hwnd="+targetWindow.ToInt64();
+ }else{
+ var display=first?Screens()[screen.SelectedIndex]:Screens().FirstOrDefault(s=>s.DeviceName==monitorDevice);
+ if(display==null)throw new Exception("Экран отключён.");
+ var bounds=display.Bounds;
+ var handle=MonitorFromPoint(new Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2),0);
+ if(handle==IntPtr.Zero)throw new Exception("Не найден выбранный монитор.");
+ target="hmonitor="+handle.ToInt64();
+ if(first){monitorDevice=display.DeviceName;frameSize=bounds.Size;}
+ if(!region.IsEmpty){
+ if(bounds!=regionScreen)throw new Exception("Экран изменился. Выбери область заново.");
+ frameSize=region.Size;
+ target+=":crop_left="+region.Left+":crop_top="+region.Top+":crop_right="+(bounds.Width-region.Right)+":crop_bottom="+(bounds.Height-region.Bottom);
+ }
+ }
+ // Размер всех частей должен совпадать для concat без перекодирования.
+ return "gfxcapture="+target+":capture_cursor=1:output_fmt=bgra:width="+frameSize.Width+
+        ":height="+frameSize.Height+":max_framerate="+fps+":resize_mode=scale_aspect";
+ }
+
+ void RefreshFilter(){
+ var next=VideoFilter(FrameRate(mode.SelectedIndex),false);
+ sourceArgs=sourceArgs.Replace(sourceFilter,next);
+ sourceFilter=next;
+ }
+
+ async void Reconnect(){
+ if(changing||finishing||video==null||paused)return;
+ if(retries>=3){Finish();return;}
+ retries++;
+ changing=true;
+ clock.Stop();
+ status.Text="Восстанавливаю захват…";
+ var old=video;
+ bool restarted=false;
+ try{
+ await Task.Run(delegate{
+ if(!old.HasExited)try{old.StandardInput.WriteLine("q");}catch{}
+ desktop.Pause();voice.Pause();Wait(old);
+ });
+ if(!gotFrame&&parts.Count>0&&(!File.Exists(parts.Last())||new FileInfo(parts.Last()).Length<=1000)){
+ Clean(parts.Last());parts.RemoveAt(parts.Count-1);
+ }
+ for(int attempt=0;attempt<16&&!stopRequested&&!closing;attempt++){
+ await Task.Delay(250);
+ if(stopRequested||closing)break;
+ if((On("window")||automatic)&&!RestoreWindow())continue;
+ if(!On("window")&&!Screens().Any(s=>s.DeviceName==monitorDevice))continue;
+ RefreshFilter();
+ video=StartPart();
+ old.Dispose();
+ clock.Start();
+ if(audio.Checked)StartSound(desktop,false);
+ if(microphone.Checked)StartSound(voice,true);
+ status.Text="● Запись    "+key.Text+" — стоп";
+ restarted=true;
+ break;
+ }
+ }catch(Exception e){errors+=e.Message+Environment.NewLine;}
+ finally{
+ changing=false;
+ if(!restarted||stopRequested||closing){stopRequested=false;Finish();}
+ }
+ }
  string CaptureSource(int fps,int modeIndex){
  automatic=false;paused=false;parts.Clear();
  gamePid=FindGame(out targetWindow);
  if((On("window")||AudioSource==1||On("inputs"))&&gamePid==0)throw new Exception("Сначала запусти выбранную игру или измени источник в настройках.");
- string src=On("window")?"gfxcapture=hwnd="+targetWindow.ToInt64()+":width=-2:height=-2:max_framerate="+fps+":resize_mode=scale_aspect":"ddagrab=output_idx="+screen.SelectedIndex+":framerate="+fps+":draw_mouse=1";
- if(!On("window")&&!region.IsEmpty){
- if(Screens()[screen.SelectedIndex].Bounds!=regionScreen)throw new Exception("Экран изменился. Выбери область заново.");
- src+=":offset_x="+region.X+":offset_y="+region.Y+":video_size="+region.Width+"x"+region.Height;}
+ retries=0;
+ sourceFilter=VideoFilter(fps,true);
+ string src=sourceFilter;
  bool draw=On("inputs")||On("stamp");
  if(draw||modeIndex>=3){
  src+=",hwdownload,format=bgra";
@@ -227,9 +357,9 @@ partial class Clip {
  async void PauseVideo(){
  if(video==null||finishing||changing)return;
  if(paused){
- if(On("window")&&!TargetAlive()){Finish();return;}
+ if(On("window")&&!RestoreWindow()){Finish();return;}
  try{
- var old=video;video=StartPart();old.Dispose();paused=false;clock.Start();
+ RefreshFilter();var old=video;video=StartPart();old.Dispose();paused=false;clock.Start();
  if(audio.Checked)StartSound(desktop,false);if(microphone.Checked)StartSound(voice,true);
  status.Text="● Запись    "+key.Text+" — стоп";
  }catch(Exception e){MessageBox.Show(this,e.Message);}
@@ -251,6 +381,7 @@ partial class Clip {
  status.Text="★  Метка   "+clock.Elapsed.ToString(@"hh\:mm\:ss");}catch(Exception e){MessageBox.Show(e.Message);}
  }
  void EndVisuals(){
+ if(pointer!=null){pointer.Dispose();pointer=null;}
  if(mini!=null){mini.Dispose();mini=null;}
  if(inputTimer!=null){inputTimer.Dispose();inputTimer=null;}
  if(hud!=null){hud.Dispose();hud=null;}

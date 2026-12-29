@@ -110,8 +110,13 @@ public partial class Clip:Form {
  if(Visible&&WindowState!=FormWindowState.Minimized&&ready){Push();if(library&&Directory.GetLastWriteTimeUtc(folder)!=lastChange)LoadMovies();}
   if(video==null||finishing)return;
  DisplayTick();if(paused||changing)return;
- if(!gotFrame&&clock.ElapsedMilliseconds-startedPart>6000){errors+="Окно не отдаёт кадры. Проверь, что игра не свёрнута."+Environment.NewLine;Finish();return;}
- if(video.HasExited){Finish();return;}
+ if(!gotFrame&&clock.ElapsedMilliseconds-startedPart>6000){
+ if(retries>0&&retries<3){Reconnect();return;}errors+="Окно не отдаёт кадры. Проверь, что игра не свёрнута."+Environment.NewLine;Finish();return;}
+ if(gotFrame&&clock.ElapsedMilliseconds-startedPart>10000)retries=0;
+ if(video.HasExited){
+ if(gotFrame||retries>0||(On("window")&&!TargetAlive()))Reconnect();else Finish();
+ return;
+ }
  time.Text=clock.Elapsed.ToString(@"hh\:mm\:ss");
  tray.Text="● ClipKey  "+time.Text+"    "+key.Text+" — стоп";
  string warning=AudioWarning();if(warning!=""){status.Text="Запись · "+warning;if(!warned){tray.ShowBalloonTip(3000,"ClipKey",warning,ToolTipIcon.Warning);warned=true;}}
@@ -191,7 +196,7 @@ public partial class Clip:Form {
  var toggle=(Switch)sender;
  bool mic=toggle==microphone;
  var track=mic?voice:desktop;
- if(video!=null&&!finishing&&!paused){
+ if(video!=null&&!finishing&&!paused&&!changing){
  if(toggle.Checked)StartSound(track,mic);
  else{track.Pause();track.failed=false;}
  warned=false;
@@ -411,7 +416,7 @@ public partial class Clip:Form {
  finishing=true;audio.Enabled=microphone.Enabled=false;clock.Stop();status.Text="Сохранение…";bool failed=(video.HasExited||!gotFrame)&&!paused;
  string path=prefix+".mp4",v=prefix+".mkv";bool want=audio.Checked,wantMic=microphone.Checked,hevc=mode.SelectedIndex==2;
  try{
- try{if(!failed&&!paused)video.StandardInput.WriteLine("q");}catch{}
+ try{if(!video.HasExited&&!paused)video.StandardInput.WriteLine("q");}catch{}
  await Task.Run(delegate{
  desktop.Stop();voice.Stop();
  Wait(video);failed|=parts.Any(file=>!File.Exists(file)||new FileInfo(file).Length<=1000);v=JoinParts(parts.ToArray(),prefix);
