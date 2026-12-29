@@ -110,6 +110,7 @@ public partial class Clip:Form {
  if(Visible&&WindowState!=FormWindowState.Minimized&&ready){Push();if(library&&Directory.GetLastWriteTimeUtc(folder)!=lastChange)LoadMovies();}
   if(video==null||finishing)return;
  DisplayTick();if(paused||changing)return;
+ CheckFullscreen();
  if(!gotFrame&&clock.ElapsedMilliseconds-startedPart>6000){
  if(retries>0&&retries<3){Reconnect();return;}errors+="Окно не отдаёт кадры. Проверь, что игра не свёрнута."+Environment.NewLine;Finish();return;}
  if(gotFrame&&clock.ElapsedMilliseconds-startedPart>10000)retries=0;

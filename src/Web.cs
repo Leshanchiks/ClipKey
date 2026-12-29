@@ -246,7 +246,7 @@ public partial class Clip {
  if(video!=null)return;
  var v=(Dictionary<string,object>)msg["values"];
  var newOpt=new Dictionary<string,string>(opt);
- foreach(string flag in "window auto hud pointer stamp inputs noise tracks meters compress".Split(' '))newOpt[flag]=Convert.ToBoolean(v[flag])?"1":"0";
+ foreach(string flag in "window auto hud pointer fullscreenFix stamp inputs noise tracks meters compress".Split(' '))newOpt[flag]=Convert.ToBoolean(v[flag])?"1":"0";
  foreach(string name in "systemGain micGain split limit source".Split(' ')){
  int value=Convert.ToInt32(v[name]);
  if(value<0||value>(name=="source"?2:name=="limit"?4096:200)||(name=="limit"&&value==0))throw new Exception("Проверь параметры");

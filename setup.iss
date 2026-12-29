@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=Leshanchiks.ClipKey
 AppName=ClipKey
-AppVersion=1.0.1
+AppVersion=1.0.2
 AppPublisher=Leshanchiks
 AppPublisherURL=https://github.com/Leshanchiks/ClipKey
 DefaultDirName={localappdata}\Programs\ClipKey

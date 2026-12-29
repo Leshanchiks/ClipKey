@@ -173,7 +173,9 @@ partial class Clip {
  [DllImport("user32.dll")] static extern bool GetCursorInfo(ref PointerInfo info);
  class PointerOverlay:Overlay{
  readonly Timer tick=new Timer{Interval=16};
- public PointerOverlay(){
+ readonly Clip owner;
+ public PointerOverlay(Clip owner){
+ this.owner=owner;
  StartPosition=FormStartPosition.Manual;
  Size=Cursors.Arrow.Size;
  BackColor=TransparencyKey=Color.Magenta;
@@ -183,7 +185,12 @@ partial class Clip {
  void UpdatePointer(){
  var p=new PointerInfo{size=Marshal.SizeOf(typeof(PointerInfo))};
  // Не меняем системный счётчик ShowCursor и не рисуем поверх видимого курсора.
- if(!GetCursorInfo(ref p)||p.flags!=0){if(Visible)Hide();return;}
+ bool ok=GetCursorInfo(ref p);
+ var area=owner.adjustedBounds;
+ bool game=owner.adjustedWindow!=IntPtr.Zero&&!owner.paused&&GetForegroundWindow()==owner.adjustedWindow&&
+ area.Contains(p.position);
+ bool draw=ok&&((p.flags==0&&owner.On("pointer"))||(game&&p.flags==1&&owner.Get("fullscreenFix","1")=="1"));
+ if(!draw){if(Visible)Hide();return;}
  Point next=p.position;
  next.Offset(-Cursors.Arrow.HotSpot.X,-Cursors.Arrow.HotSpot.Y);
  if(Location!=next)Location=next;
@@ -194,7 +201,7 @@ partial class Clip {
  }
  PointerOverlay pointer;
  void StartHud(){
- if(On("pointer"))pointer=new PointerOverlay();
+ if(On("pointer")||(On("window")&&Get("fullscreenFix","1")=="1"))pointer=new PointerOverlay(this);
  if(On("mini")){
  mini=new MiniBar(this);
  var work=(On("window")?Screen.FromHandle(targetWindow):Screens()[screen.SelectedIndex]).WorkingArea;
@@ -247,11 +254,56 @@ partial class Clip {
  return true;
  },IntPtr.Zero);
  if(candidates.Count!=1)return false;
+ bool wasAdjusted=adjustedWindow==targetWindow;
+ RestoreGameBounds();adjustAttempts=0;nextAdjustment=0;
  targetWindow=candidates[0];
+ NativeRect replacement;
+ if(wasAdjusted&&GetWindowRect(targetWindow,out replacement)&&replacement.Bounds==adjustedBounds)
+ adjustedWindow=targetWindow;
  if(chosen!=null)chosen.handle=targetWindow.ToInt64();
  return true;
  }
 
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out NativeRect rect);
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
+ [StructLayout(LayoutKind.Sequential)]
+ struct NativeRect {
+ public int left,top,right,bottom;
+ public Rectangle Bounds {get{return Rectangle.FromLTRB(left,top,right,bottom);}}
+ }
+ IntPtr adjustedWindow;
+ Rectangle originalBounds,adjustedBounds;
+ long nextAdjustment;
+ int adjustAttempts;
+
+ static bool ResizeForCapture(IntPtr h,Rectangle b){
+ // SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS
+ return SetWindowPos(h,IntPtr.Zero,b.X,b.Y,b.Width,b.Height,0x4214);
+ }
+ void RestoreGameBounds(){
+ if(adjustedWindow==IntPtr.Zero)return;
+ NativeRect r;
+ if(adjustedWindow==targetWindow&&TargetAlive()&&GetWindowRect(targetWindow,out r)&&r.Bounds==adjustedBounds)
+ ResizeForCapture(targetWindow,originalBounds);
+ adjustedWindow=IntPtr.Zero;
+ }
+ void CheckFullscreen(){
+ if(!On("window")||Get("fullscreenFix","1")!="1"||!TargetAlive()||IsIconic(targetWindow))return;
+ NativeRect r;
+ if(!GetWindowRect(targetWindow,out r))return;
+ if(adjustedWindow==targetWindow&&r.Bounds==adjustedBounds)return;
+ if(GetForegroundWindow()!=targetWindow||clock.ElapsedMilliseconds<nextAdjustment)return;
+ var bounds=Screen.FromHandle(targetWindow).Bounds;
+ if(r.Bounds!=bounds){adjustAttempts=0;adjustedWindow=IntPtr.Zero;return;}
+ if(adjustAttempts>=2)return;
+ // При прямом выводе на монитор WGC иногда получает только первый кадр.
+ // Выступ за границы на пиксель возвращает композицию окна через DWM.
+ originalBounds=bounds;
+ adjustedBounds=Rectangle.Inflate(bounds,0,1);
+ nextAdjustment=clock.ElapsedMilliseconds+1800;
+ adjustAttempts++;
+ if(ResizeForCapture(targetWindow,adjustedBounds))adjustedWindow=targetWindow;
+ }
  string VideoFilter(int fps,bool first){
  string target;
  if(On("window")){
@@ -262,6 +314,7 @@ partial class Clip {
  windowClass=ClassOf(targetWindow);
  frameSize=new Size(client.Width&~1,client.Height&~1);
  }
+ CheckFullscreen();
  target="hwnd="+targetWindow.ToInt64();
  }else{
  var display=first?Screens()[screen.SelectedIndex]:Screens().FirstOrDefault(s=>s.DeviceName==monitorDevice);
@@ -279,7 +332,7 @@ partial class Clip {
  }
  // Размер всех частей должен совпадать для concat без перекодирования.
  return "gfxcapture="+target+":capture_cursor=1:output_fmt=bgra:width="+frameSize.Width+
-        ":height="+frameSize.Height+":max_framerate="+fps+":resize_mode=scale_aspect";
+        ":height="+frameSize.Height+":max_framerate="+(On("window")?fps*2:fps)+":resize_mode=scale_aspect";
  }
 
  void RefreshFilter(){
@@ -331,8 +384,10 @@ partial class Clip {
  gamePid=FindGame(out targetWindow);
  if((On("window")||AudioSource==1||On("inputs"))&&gamePid==0)throw new Exception("Сначала запусти выбранную игру или измени источник в настройках.");
  retries=0;
+ nextAdjustment=0;adjustAttempts=0;
  sourceFilter=VideoFilter(fps,true);
  string src=sourceFilter;
+ if(On("window"))src+=",fps="+fps;
  bool draw=On("inputs")||On("stamp");
  if(draw||modeIndex>=3){
  src+=",hwdownload,format=bgra";
@@ -370,6 +425,7 @@ partial class Clip {
  try{
  var current=video;try{current.StandardInput.WriteLine("q");}catch{}
  await Task.Run(delegate{desktop.Pause();voice.Pause();Wait(current);});
+ RestoreGameBounds();adjustAttempts=0;nextAdjustment=0;
  status.Text="Пауза   ·   "+Shortcut(3);NotifyRecording("Пауза записи",Shortcut(3)+" — продолжить",false);
  }finally{changing=false;if(closing||stopRequested){stopRequested=false;Finish();}}
  }
@@ -381,6 +437,7 @@ partial class Clip {
  status.Text="★  Метка   "+clock.Elapsed.ToString(@"hh\:mm\:ss");}catch(Exception e){MessageBox.Show(e.Message);}
  }
  void EndVisuals(){
+ RestoreGameBounds();
  if(pointer!=null){pointer.Dispose();pointer=null;}
  if(mini!=null){mini.Dispose();mini=null;}
  if(inputTimer!=null){inputTimer.Dispose();inputTimer=null;}

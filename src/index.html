@@ -482,7 +482,7 @@ function settings(){
  const gain=(id,t)=>row(t,'<input type="range" min="0" max="200" value="'+v[id]+'" data-key="'+id+'"><span style="width:49px">'+v[id]+'%</span>')
  let html=''
  if(tab==0)html=row('Приложение',select('game',[['','Выбрать окно'],...opts.games.map(g=>[g,g])],v.game)+button('selectGame','EXE'))+
- toggle('window','Только окно приложения')+toggle('auto','Запускать запись вместе с игрой')+toggle('hud','Таймер поверх игры вне записи')+toggle('pointer','Показывать стрелку, если курсор скрыт')+toggle('stamp','Дата и время на видео')+toggle('inputs','Показывать игровые нажатия в активном окне')+
+ toggle('window','Только окно приложения')+toggle('fullscreenFix','Совместимость с полноэкранными играми')+toggle('auto','Запускать запись вместе с игрой')+toggle('hud','Таймер поверх игры вне записи')+toggle('pointer','Показывать стрелку, если курсор скрыт')+toggle('stamp','Дата и время на видео')+toggle('inputs','Показывать игровые нажатия в активном окне')+
  row('Делить видео на части',select('split',[0,1,5,10,15,30,60].map(n=>[n,n?n+' мин':'Не делить']),v.split))
  if(tab==1)html=row('Источник звука',v.window?select('appSource',[[0,'Все звуки Windows'],[1,'Только приложение']],v.appSource):select('source',[[0,'Все звуки Windows'],[1,'Только игра'],[2,'Без Discord']],v.source))+gain('systemGain','Системный звук')+gain('micGain','Микрофон')+toggle('noise','Подавление шума микрофона')+toggle('tracks','Раздельные аудиодорожки и микс')+toggle('meters','Показывать уровень звука Windows до записи')
  if(tab==2)html=opts.commands.map((t,i)=>row(t,select('key'+i,opts.combos.map((k,j)=>[j,k]),opts.indices[i]))).join('')
@@ -523,6 +523,7 @@ chrome.webview.addEventListener('message',({data:d})=>{
  case 'play':play(d);break
  case 'options':
  opts=d;let v=opts.values
+ v.fullscreenFix=v.fullscreenFix!=="0"
  for(let k of 'window auto hud pointer stamp inputs noise tracks meters compress'.split(' '))v[k]=v[k]=='1'
  for(let [k,n] of Object.entries({systemGain:100,micGain:100,source:0,limit:25,split:0}))v[k]=+(v[k]??n)
  v.appSource=+(v.appSource??(v.source===1?1:0))
